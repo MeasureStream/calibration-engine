@@ -60,6 +60,33 @@ def _require_keys(d: Dict[str, Any], keys: List[str], scope_name: str) -> None:
         raise ValueError(f"Missing keys in {scope_name}: {', '.join(missing)}")
 
 
+def customer_text(value: Any) -> str:
+    """The customer as PDF text.
+
+    Accepts the template string as is, or the dict calibration-engine passes from the
+    customer registry: "name | street, postcode city (province), country | VAT id".
+    """
+    if not isinstance(value, dict):
+        return str(value or "")
+
+    def s(key: str) -> str:
+        return str(value.get(key) or "").strip()
+
+    town = " ".join(p for p in (s("post_code"), s("city")) if p)
+    if town and s("province"):
+        town = f"{town} ({s('province')})"
+    lines = [str(line).strip() for line in (value.get("address_lines") or [])]
+    place = ", ".join(p for p in [*lines, town, s("country")] if p)
+    vat = s("vat_number")
+    if vat.isdigit():
+        vat = f"{s('country') or 'IT'}{vat}"
+    return " | ".join(p for p in (s("name"), place, f"VAT {vat}" if vat else "") if p)
+
+
+def customer_name(value: Any) -> str:
+    return str(value.get("name") or "").strip() if isinstance(value, dict) else str(value or "")
+
+
 def _expand_template_parts(
     parts: Dict[str, Any], calibration_result: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -90,8 +117,8 @@ def _expand_template_parts(
         "lab_name": company["org_name"],
         "lab_address": " | ".join(company["address_lines"]),
         "lab_location": calibration["location"],
-        "client_name": calibration["customer"],
-        "client_address": calibration["customer"],
+        "client_name": customer_name(calibration["customer"]),
+        "client_address": customer_text(calibration["customer"]),
         "device_type": sensor["device_type"],
         "manufacturer": sensor["manufacturer"],
         "model": sensor["model"],
@@ -120,7 +147,7 @@ def _expand_template_parts(
         "certificate_title_en": calibration["certificate_title_en"],
         "issue_date": calibration["issue_date"],
         "certificate_number": calibration["certificate_number"],
-        "customer": calibration["customer"],
+        "customer": customer_text(calibration["customer"]),
         "receiver": calibration["receiver"],
         "request_number": calibration["request_number"],
         "request_date": calibration["request_date"],

@@ -36,6 +36,7 @@ import numpy as np
 from calibration_engine import __version__
 from calibration_engine.adapter import AdapterError, item_result, item_steps, pipeline_input, tolerance_of
 from calibration_engine.certfit import CertFitError, certificate_pairs, degree_for, fit_correction, function_block
+from calibration_engine.certificate_input import certificate_input, load_template
 from calibration_engine.dcc import enrich
 from calibration_engine.contracts import (
     CalibratedRange,
@@ -66,6 +67,7 @@ DEFAULT_MODEL = "cubic"
 DEFAULT_PFA_MAX = 0.02
 #: Il campione delle run di Mario, quando la sessione non ne indica il modello.
 DEFAULT_REFERENCE = pipeline_dir() / "models_in" / "references" / "fluke_9142.json"
+CERT_TEMPLATE = pipeline_dir() / "template_in" / "certificato_funzione_input.json"
 
 
 class Metrology(Protocol):
@@ -130,7 +132,10 @@ def _session_items(context: dict[str, Any]) -> list[dict[str, Any]]:
     entries = context.get("items") or []
     if not entries:
         raise JobFailure("NO_ITEMS", "la sessione non ha esemplari")
-    return [{**e["item"], "currentCertificate": e.get("currentCertificate"), "latestFit": e.get("latestFit")} for e in entries]
+    return [
+        {**e["item"], "currentCertificate": e.get("currentCertificate"), "latestFit": e.get("latestFit"), "customer": e.get("customer")}
+        for e in entries
+    ]
 
 
 def _model(job: CalibrationJob, procedure: dict[str, Any] | None) -> str:
@@ -302,10 +307,15 @@ def _inputs(
         model["issuedBy"] = certificate.get("issuer") or model.get("issuedBy", "")
     (workdir / "reference.json").write_text(json.dumps(model), encoding="utf-8")
 
+    # Cliente, laboratorio, tecnico e date veri al posto di quelli d'esempio del modello.
+    cert_input = certificate_input(load_template(CERT_TEMPLATE), context, item, today=datetime.now(UTC).date())
+    (workdir / "cert_input.json").write_text(json.dumps(cert_input, ensure_ascii=False), encoding="utf-8")
+
     args = [
         "--input", str(workdir / "input.json"),
         "--sensor", str(workdir / "sensor.json"),
         "--ref", str(workdir / "reference.json"),
+        "--cert-input", str(workdir / "cert_input.json"),
         "--procedure", _model(job, procedure),
         "--update-parameters", update,
         "--cert-output", str(workdir / "certificato.json"),

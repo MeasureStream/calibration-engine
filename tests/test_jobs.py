@@ -302,6 +302,37 @@ def test_documents_carica_dcc_e_pdf_a_nome_del_proprietario(tmp_path: Path):
     assert all(owner == "cliente" for _, _, owner, _ in metrology.uploads)
 
 
+def test_il_dcc_porta_cliente_laboratorio_tecnico_e_date_veri(tmp_path: Path):
+    """Il cliente dell'anagrafica, il laboratorio interno, il tecnico e le date della sessione
+    al posto di quelli d'esempio del modello di certificato della pipeline."""
+    import xml.etree.ElementTree as ET
+
+    context = _context()
+    context["session"].update({"operatorName": "Anna Bianchi", "startedAt": "2026-11-20T09:00:00+01:00", "endedAt": "2026-11-21T17:30:00+01:00"})
+    context["items"][0]["customer"] = {
+        "source": "COMPANY", "companyId": 3, "name": "Acme", "legalName": "Acme Surgelati S.p.A.", "vatNumber": "12345678903",
+        "address": "Via Roma 1", "postalCode": "10121", "city": "Torino", "province": "TO", "country": "IT",
+    }
+    context["laboratory"] = {"name": "Laboratorio di prova", "address": "Via del Laboratorio 2", "postalCode": "10129", "city": "Torino", "country": "IT"}
+    metrology = FakeMetrology(context)
+    result = execute(_job(JobKind.DOCUMENTS), metrology, _settings(tmp_path))
+    assert result.status == JobStatus.DONE, result.error
+
+    ns = {"dcc": "https://ptb.de/dcc"}
+    xml = metrology.contents["DCC_XML"].decode("utf-8")
+    root = ET.fromstring(xml)
+    customer = root.find("dcc:administrativeData/dcc:customer", ns)
+    assert "Acme Surgelati S.p.A." in "".join(customer.find("dcc:name", ns).itertext())
+    assert customer.findtext("dcc:location/dcc:city", namespaces=ns) == "Torino"
+    assert customer.findtext("dcc:location/dcc:street", namespaces=ns) == "Via Roma 1"
+    core = root.find("dcc:administrativeData/dcc:coreData", ns)
+    assert core.findtext("dcc:beginPerformanceDate", namespaces=ns).startswith("2026-11-20")
+    assert core.findtext("dcc:endPerformanceDate", namespaces=ns).startswith("2026-11-21")
+    assert "Laboratorio di prova" in xml and "Anna Bianchi" in xml
+    for example in ("ThermoTech", "Brescia", "Giovanni Ferrari", "Marco Esposito", "(fake)"):
+        assert example not in xml, f"dato d'esempio del modello nel DCC: {example}"
+
+
 def test_documents_niente_per_chi_va_riparato(tmp_path: Path):
     context = _context()
     context["items"][0]["latestFit"] = {"decision": "REPAIR"}
