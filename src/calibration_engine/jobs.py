@@ -138,6 +138,17 @@ def _session_items(context: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def certificate_number(job: CalibrationJob, item: dict[str, Any]) -> str | None:
+    """Il numero che metrology-service ha riservato al certificato dell'esemplare.
+
+    Lo porta solo il job DOCUMENTS, nei parametri: ``certificateNumbers``, id dell'esemplare
+    (come testo) -> numero.
+    """
+    numbers = job.params.get("certificateNumbers")
+    value = numbers.get(str(item.get("id"))) if isinstance(numbers, dict) else None
+    return str(value) if value else None
+
+
 def _model(job: CalibrationJob, procedure: dict[str, Any] | None) -> str:
     return str(job.params.get("model") or (procedure or {}).get("fitModel") or DEFAULT_MODEL)
 
@@ -307,8 +318,10 @@ def _inputs(
         model["issuedBy"] = certificate.get("issuer") or model.get("issuedBy", "")
     (workdir / "reference.json").write_text(json.dumps(model), encoding="utf-8")
 
-    # Cliente, laboratorio, tecnico e date veri al posto di quelli d'esempio del modello.
-    cert_input = certificate_input(load_template(CERT_TEMPLATE), context, item, today=datetime.now(UTC).date())
+    # Numero, cliente, laboratorio, tecnico e date veri al posto di quelli d'esempio del modello.
+    cert_input = certificate_input(
+        load_template(CERT_TEMPLATE), context, item, today=datetime.now(UTC).date(), number=certificate_number(job, item)
+    )
     (workdir / "cert_input.json").write_text(json.dumps(cert_input, ensure_ascii=False), encoding="utf-8")
 
     args = [

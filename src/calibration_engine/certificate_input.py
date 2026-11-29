@@ -9,9 +9,10 @@ con cio' che metrology-service sa davvero, e la si passa alla pipeline con ``--c
 - il laboratorio interno, se l'anagrafica ne ha la sede e l'accreditamento;
 - il tecnico della sessione e le date della sessione.
 
-Cio' che il sistema non sa non si inventa: si scrive «—». Il numero del certificato resta
-quello del modello, perche' metrology-service lo assegna quando nasce la bozza, dopo i
-documenti (ROADMAP_TECNICA, numerazione dei certificati interni).
+Cio' che il sistema non sa non si inventa: si scrive «—». Il numero del certificato lo riserva
+metrology-service quando chiede i documenti e arriva nei parametri del job DOCUMENTS
+(``certificateNumbers``, per id dell'esemplare): e' lo stesso della bozza che nascera', e
+diventa l'``uniqueIdentifier`` del DCC (ROADMAP_TECNICA § 15).
 """
 
 from __future__ import annotations
@@ -56,8 +57,19 @@ def _day(value: Any) -> str | None:
     return text[:10] if len(text) >= 10 and text[4] == "-" and text[7] == "-" else None
 
 
-def certificate_input(template: dict[str, Any], context: dict[str, Any], item: dict[str, Any], today: date) -> dict[str, Any]:
-    """Il modello con i dati di questa taratura. Non modifica ``template``."""
+def certificate_input(
+    template: dict[str, Any],
+    context: dict[str, Any],
+    item: dict[str, Any],
+    today: date,
+    number: str | None = None,
+) -> dict[str, Any]:
+    """Il modello con i dati di questa taratura. Non modifica ``template``.
+
+    ``number`` e' il numero riservato da metrology-service per il certificato dell'esemplare.
+    Senza (un fit, i cui documenti non si usano, o un job accodato prima della numerazione)
+    resta «—», non il numero d'esempio del modello.
+    """
     out = copy.deepcopy(template)
     parts = out["template_parts"]
     calibration = parts["calibration_specific_data"]
@@ -66,6 +78,8 @@ def certificate_input(template: dict[str, Any], context: dict[str, Any], item: d
     session = context.get("session") or {}
     laboratory = context.get("laboratory") or {}
 
+    calibration["certificate_number"] = number or UNKNOWN
+    calibration["certificate_id"] = number or UNKNOWN
     calibration["customer"] = customer_block(item.get("customer"))
     # Non c'e' una richiesta d'ordine nel sistema: niente numero, niente data, niente destinatario.
     calibration["request_number"] = UNKNOWN

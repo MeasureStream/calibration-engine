@@ -64,9 +64,20 @@ def test_il_cliente_il_laboratorio_e_le_date_della_taratura():
     assert template == _template(), "il modello non si tocca"
 
 
+def test_il_numero_e_quello_riservato_per_il_certificato():
+    template = _template()
+    example = template["template_parts"]["calibration_specific_data"]["certificate_number"]
+    out = certificate_input(template, CONTEXT, {"customer": ACME}, today=date(2026, 11, 22), number="LAB-2026-0007")
+    calibration = out["template_parts"]["calibration_specific_data"]
+    assert calibration["certificate_number"] == "LAB-2026-0007", "diventa l'uniqueIdentifier del DCC e il numero del PDF"
+    assert calibration["certificate_id"] == "LAB-2026-0007"
+    assert example not in json.dumps(out), "nessuna traccia del numero d'esempio del modello"
+
+
 def test_senza_cliente_ne_laboratorio_non_si_inventa_niente():
     out = certificate_input(_template(), {"session": {"id": 1}}, {}, today=date(2026, 11, 22))
     calibration = out["template_parts"]["calibration_specific_data"]
+    assert calibration["certificate_number"] == UNKNOWN, "senza numero riservato, non quello del modello"
     assert calibration["customer"] == UNKNOWN
     assert calibration["location"] == UNKNOWN
     assert out["template_parts"]["organization_data"]["executed_by"] == UNKNOWN

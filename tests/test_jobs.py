@@ -99,6 +99,27 @@ def _job(kind: JobKind) -> CalibrationJob:
     return CalibrationJob(job_id=uuid.uuid4(), kind=kind, session_id=42, requested_by="anna", requested_at=datetime.now(UTC))
 
 
+def _pdf_text(pdf: bytes) -> str:
+    """Il testo dei flussi di un PDF di reportlab, decodificati: basta per cercarci una stringa.
+
+    reportlab comprime i flussi (FlateDecode) e di norma li scrive in ASCII85.
+    """
+    import base64
+    import re
+    import zlib
+
+    chunks = []
+    for stream in re.findall(rb"stream\r?\n(.*?)endstream", pdf, re.S):
+        data = stream.strip()
+        try:
+            if data.endswith(b"~>"):
+                data = base64.a85decode(data, adobe=True)
+            chunks.append(zlib.decompress(data))
+        except (ValueError, zlib.error):
+            chunks.append(stream)
+    return b"\n".join(chunks).decode("latin-1")
+
+
 def _settings(tmp_path: Path) -> EngineSettings:
     return EngineSettings(heartbeat_file=str(tmp_path / "hb"), job_timeout_seconds=300, git_sha="test")
 
@@ -315,12 +336,18 @@ def test_il_dcc_porta_cliente_laboratorio_tecnico_e_date_veri(tmp_path: Path):
     }
     context["laboratory"] = {"name": "Laboratorio di prova", "address": "Via del Laboratorio 2", "postalCode": "10129", "city": "Torino", "country": "IT"}
     metrology = FakeMetrology(context)
-    result = execute(_job(JobKind.DOCUMENTS), metrology, _settings(tmp_path))
+    # Il numero che metrology-service ha riservato quando ha chiesto i documenti.
+    job = _job(JobKind.DOCUMENTS).model_copy(update={"params": {"certificateNumbers": {str(ITEM["id"]): "LAB-2026-0007"}}})
+    result = execute(job, metrology, _settings(tmp_path))
     assert result.status == JobStatus.DONE, result.error
 
     ns = {"dcc": "https://ptb.de/dcc"}
     xml = metrology.contents["DCC_XML"].decode("utf-8")
     root = ET.fromstring(xml)
+    assert root.findtext("dcc:administrativeData/dcc:coreData/dcc:uniqueIdentifier", namespaces=ns) == "LAB-2026-0007"
+    assert "LAB-2026-0007" in _pdf_text(metrology.contents["CERTIFICATE_PDF"]), "il numero nel PDF"
+    for example in ("2026/CAL/00419", "MS-CAL-2026-00419"):
+        assert example not in xml, f"numero d'esempio del modello nel DCC: {example}"
     customer = root.find("dcc:administrativeData/dcc:customer", ns)
     assert "Acme Surgelati S.p.A." in "".join(customer.find("dcc:name", ns).itertext())
     assert customer.findtext("dcc:location/dcc:city", namespaces=ns) == "Torino"
