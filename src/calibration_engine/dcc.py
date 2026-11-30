@@ -12,7 +12,10 @@ sessione non sa nulla, quindi qui il motore aggiunge, dove lo schema PTB 3.3.0 l
   validita';
 - in ``administrativeData/statements`` le **deviazioni dal metodo** rilevate sui dati e la
   funzione come la applica il server (forma centrata del passo 3.5), perche' chi legge il DCC
-  possa riconciliarla con i coefficienti storici.
+  possa riconciliarla con i coefficienti storici;
+- in ``administrativeData/respPersons`` chi ha **eseguito** la taratura, con il ruolo «Executed
+  by» e senza ``mainSigner``: chi approva e firma si sa solo dopo, e lo aggiunge metrology-service
+  quando firma (ROADMAP_TECNICA § 15).
 
 Le aggiunte rispettano l'ordine degli elementi dello schema; la validazione con l'XSD, se
 configurata (``ENGINE_DCC_XSD_PATH``), si fa dopo, sul file finale. Ogni testo ha la versione
@@ -163,6 +166,33 @@ def _statement(root: ET.Element, en: str, it: str) -> None:
     _texts(statement, "declaration", en, it)
 
 
+SIGNER_FLAGS = ("mainSigner", "cryptElectronicSeal", "cryptElectronicSignature", "cryptElectronicTimeStamp")
+
+
+def _executors_only(root: ET.Element) -> None:
+    """Le persone del DCC sono chi ha eseguito la taratura: nessuna e' il firmatario.
+
+    La pipeline segna la prima persona come ``mainSigner``; le persone che il motore le passa sono
+    pero' i tecnici della sessione (``certificate_input``), che non firmano. Ognuna senza ruolo
+    prende «Executed by», nella posizione che lo schema prevede (dopo ``person`` e
+    ``description``), e perde le dichiarazioni del firmatario.
+    """
+    persons = root.find(f"{_q('administrativeData')}/{_q('respPersons')}")
+    if persons is None:
+        return
+    for person in persons.findall(_q("respPerson")):
+        for flag in SIGNER_FLAGS:
+            for element in person.findall(_q(flag)):
+                person.remove(element)
+        if person.find(_q("role")) is None:
+            role = ET.Element(_q("role"))
+            role.text = "Executed by"
+            anchor = person.find(_q("description"))
+            if anchor is None:
+                anchor = person.find(_q("person"))
+            person.insert(list(person).index(anchor) + 1 if anchor is not None else 0, role)
+
+
 def enrich(
     path: Path,
     *,
@@ -197,6 +227,8 @@ def enrich(
     equipment = _equipment(result, software, reference)
     if equipment is not None:
         _describe_reference(equipment, reference, reference_certificate)
+
+    _executors_only(root)
 
     if deviations:
         _statement(

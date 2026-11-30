@@ -346,6 +346,14 @@ def test_il_dcc_porta_cliente_laboratorio_tecnico_e_date_veri(tmp_path: Path):
     root = ET.fromstring(xml)
     assert root.findtext("dcc:administrativeData/dcc:coreData/dcc:uniqueIdentifier", namespaces=ns) == "LAB-2026-0007"
     assert "LAB-2026-0007" in _pdf_text(metrology.contents["CERTIFICATE_PDF"]), "il numero nel PDF"
+    # Il tecnico ha eseguito, non firma: chi approva e firma lo aggiunge metrology-service alla firma.
+    persons = root.findall("dcc:administrativeData/dcc:respPersons/dcc:respPerson", ns)
+    assert [p.findtext("dcc:person/dcc:name/dcc:content", namespaces=ns) for p in persons] == ["Anna Bianchi"]
+    assert persons[0].findtext("dcc:role", namespaces=ns) == "Executed by"
+    assert persons[0].find("dcc:mainSigner", ns) is None
+    # Nel PDF le righe «Authorized by» e «Signature name» sono campi che metrology-service compila.
+    pdf = metrology.contents["CERTIFICATE_PDF"]
+    assert b"(authorized_by)" in pdf and b"(signature_name)" in pdf, "i campi da compilare alla firma"
     for example in ("2026/CAL/00419", "MS-CAL-2026-00419"):
         assert example not in xml, f"numero d'esempio del modello nel DCC: {example}"
     customer = root.find("dcc:administrativeData/dcc:customer", ns)

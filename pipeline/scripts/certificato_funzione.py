@@ -32,6 +32,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
     BaseDocTemplate,
+    Flowable,
     PageBreak,
     PageTemplate,
     Frame,
@@ -227,6 +228,48 @@ def mmv(value: float) -> float:
 
 def p(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(text, style)
+
+
+class FormField(Flowable):
+    """Un campo da compilare dopo, nella cella di una tabella.
+
+    Chi approva e firma il certificato si sa solo dopo il PDF: la cella resta un campo vuoto
+    (``authorized_by``, ``signature_name``), che metrology-service compila con il nome e rende
+    testo fisso subito prima di firmare (MeasureStream, ROADMAP_TECNICA § 15).
+    """
+
+    def __init__(self, name: str, width: float, height: float = 12, font_size: float = 10) -> None:
+        super().__init__()
+        self.name = name
+        self.width = width
+        self.height = height
+        self.font_size = font_size
+
+    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
+        return self.width, self.height
+
+    def draw(self) -> None:
+        self.canv.acroForm.textfield(
+            name=self.name,
+            value="",
+            x=0,
+            y=0,
+            width=self.width,
+            height=self.height,
+            borderWidth=0,
+            forceBorder=False,
+            fillColor=colors.white,
+            textColor=colors.black,
+            fontName="Helvetica",
+            fontSize=self.font_size,
+            maxlen=200,
+            relative=True,
+        )
+
+
+def approval_value(value: str, field_name: str, width: float) -> Any:
+    """Il testo della cella, o il campo da compilare se il nome non si sa ancora."""
+    return value if str(value or "").strip() else FormField(field_name, width)
 
 
 def fmt_dec(value: float, decimals: int = 2) -> str:
@@ -821,10 +864,12 @@ def build_story(styles):
     story.append(Spacer(1, mmv(8)))
 
     story.append(p(f"<font size='8.6'><b>{text_cfg['approval_title']}</b></font>", styles["section"]))
+    # La colonna dei valori e' larga 90 mm, meno i 6 pt di margine per lato della tabella.
+    value_width = mmv(90) - 12
     approval = [
         [text_cfg["approval_labels"][0], CERT["executed_by"]],
-        [text_cfg["approval_labels"][1], CERT["authorised_by"]],
-        [text_cfg["approval_labels"][2], CERT["signature_name"]],
+        [text_cfg["approval_labels"][1], approval_value(CERT["authorised_by"], "authorized_by", value_width)],
+        [text_cfg["approval_labels"][2], approval_value(CERT["signature_name"], "signature_name", value_width)],
     ]
     appr_tbl = Table(approval, colWidths=[mmv(55), mmv(90)], hAlign="LEFT")
     appr_tbl.setStyle(
