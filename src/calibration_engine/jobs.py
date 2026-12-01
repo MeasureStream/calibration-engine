@@ -318,9 +318,16 @@ def _inputs(
         model["issuedBy"] = certificate.get("issuer") or model.get("issuedBy", "")
     (workdir / "reference.json").write_text(json.dumps(model), encoding="utf-8")
 
-    # Numero, cliente, laboratorio, tecnico e date veri al posto di quelli d'esempio del modello.
+    # Numero, cliente, laboratorio, tecnico, date, oggetto, metodo, condizioni e riferibilita' veri
+    # al posto di quelli d'esempio del modello (ecosistema § 2.2.1).
     cert_input = certificate_input(
-        load_template(CERT_TEMPLATE), context, item, today=datetime.now(UTC).date(), number=certificate_number(job, item)
+        load_template(CERT_TEMPLATE),
+        context,
+        item,
+        today=datetime.now(UTC).date(),
+        number=certificate_number(job, item),
+        sensor=sensor,
+        procedure=procedure,
     )
     (workdir / "cert_input.json").write_text(json.dumps(cert_input, ensure_ascii=False), encoding="utf-8")
 

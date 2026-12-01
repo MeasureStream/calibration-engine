@@ -82,6 +82,75 @@ def test_senza_cliente_ne_laboratorio_non_si_inventa_niente():
     assert calibration["location"] == UNKNOWN
     assert out["template_parts"]["organization_data"]["executed_by"] == UNKNOWN
     assert customer_block(None) == UNKNOWN
+    company = out["template_parts"]["company_data"]
+    assert company["org_name"] == UNKNOWN and company["address_lines"] == [], "nome e sede del modello no"
+    assert calibration["environment"]["temperature"] == UNKNOWN, "niente (23,0 ± 1,5) °C d'esempio"
+    assert out["template_parts"]["sensor_method_template"]["traceability_chain_ids"] == []
+
+
+SENSOR = {"modelName": "TemperatureSensorNTC", "mpn": "NTCLP450E3", "manufacturer": "Vishay", "type": "thermometer", "unit": "\\degreeCelsius"}
+
+PROCEDURE = {
+    "name": "Taratura per confronto in pozzetto a secco",
+    "dsi": "\\degreeCelsius",
+    "points": [-20.0, 0.0, 20.0, 40.0],
+    "stability": {"slopeMax": 0.01, "dsi": "\\kelvin\\per\\minute", "window": "PT5M"},
+    "readings": {"blockSize": 20, "blocks": 10},
+    "hysteresis": False,
+    "asLeft": {"points": [-10.0, 30.0]},
+    "methodUncertainty": [{"name": "uniformita' assiale del pozzetto", "u": 0.02, "dsi": "\\kelvin"}],
+}
+
+SESSION_CONTEXT = {
+    **CONTEXT,
+    "session": {**CONTEXT["session"], "procedure": {"templateId": 401, "version": "1.0.0"}, "ambient": {"temperature": 22.4, "humidity": 41}},
+    "reference": {"name": "Fluke 9142", "serialNumber": "B12345", "manufacturer": "Fluke", "model": "9142"},
+    "referenceCertificate": {
+        "number": "LAT-999-123",
+        "revision": 2,
+        "issuer": "Laboratorio accreditato",
+        "issuerAccreditation": "ACCREDIA LAT N° 999",
+        "validUntil": "2027-12-31T00:00:00Z",
+        "points": [{"expandedU": 0.02, "k": 2.0}, {"expandedU": 0.04, "k": 2.0}],
+    },
+    "steps": [{"phase": "AS_FOUND", "sensorIndex": 0, "setpoint": s} for s in (40.0, -20.0, 0.0, 20.0, 0.0)],
+}
+
+ITEM = {"customer": ACME, "muExtendedId": 0x1A2B3C4D, "sensorIndex": 0, "modelName": "TemperatureSensorNTC"}
+
+
+def test_oggetto_metodo_condizioni_e_riferibilita_vengono_dalla_sessione():
+    """ISO/IEC 17025 § 7.8.2.1 f e § 7.8.4.1 b-c: niente forno Fluke 1502A, INRIM o LAT-042."""
+    out = certificate_input(_template(), SESSION_CONTEXT, ITEM, today=date(2026, 11, 30), number="LAB-2026-0009", sensor=SENSOR, procedure=PROCEDURE)
+    parts = out["template_parts"]
+    method = parts["sensor_method_template"]
+    calibration = parts["calibration_specific_data"]
+
+    assert method["item"] == "Thermometer TemperatureSensorNTC"
+    assert (method["manufacturer"], method["model"]) == ("Vishay", "NTCLP450E3")
+    assert method["serial_number"] == "MU 0x1A2B3C4D, sensor 0"
+    assert method["procedure_code"] == "401 v1.0.0"
+    assert "401 v1.0.0" in method["calibration_method"] and "Fluke 9142 s/n B12345" in method["calibration_method"]
+    assert calibration["conditions"][:2] == ["Calibration range: -20 °C to 40 °C", "Calibration points: -20, 0, 20, 40 °C"], "i gradini misurati, in ordine"
+    assert "Stability criterion: reference drift ≤ 0.01 K/min over 5 min" in calibration["conditions"]
+    assert "Points measured in one direction" in calibration["conditions"]
+    assert calibration["environment"]["temperature"].startswith("22.4 °C") and calibration["environment"]["temperature_value"] == 22.4
+    assert calibration["environment"]["relative_humidity"].startswith("41 %")
+    statement = parts["organization_data"]["traceability_statement"]
+    assert "LAT-999-123 rev. 2" in statement and "ACCREDIA LAT N° 999" in statement and "2027-12-31" in statement
+    assert method["traceability_certificate_ids"] == ["LAT-999-123 rev. 2"]
+    assert "U ≤ 0.04 °C (k = 2)" in method["starting_uncertainties"]
+    assert parts["pdf_template_data"]["footer_left_text"].endswith("LAB-2026-0009")
+    assert parts["pdf_template_data"]["measurement_note_template"] == ""
+    dump = json.dumps(out, ensure_ascii=False)
+    for example in ("DIGITAL thermometer", "PRO-CAL-MST-003", "1502A", "INRIM", "LAT-042", "0.1 mA", "+39 02", "calibration@", "23.0 +/- 1.5", "measurestream 001", "MS-CAL-2026"):
+        assert example not in dump, f"dato d'esempio del modello: {example}"
+
+
+def test_un_numero_di_accreditamento_va_anche_da_solo_per_il_dcc():
+    context = {**CONTEXT, "laboratory": {**CONTEXT["laboratory"], "accreditation": "ACCREDIA LAT N° 123", "accreditationNumber": "LAT N° 123"}}
+    out = certificate_input(_template(), context, {"customer": ACME}, today=date(2026, 11, 30))
+    assert out["template_parts"]["organization_data"]["accreditation_code"] == "LAT N° 123", "diventa calibrationLaboratoryCode"
 
 
 def test_un_accreditamento_in_anagrafica_va_nel_certificato():

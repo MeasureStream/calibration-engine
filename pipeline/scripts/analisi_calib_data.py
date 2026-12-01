@@ -370,7 +370,7 @@ def _build_cert_filled(
         f"Coverage factor k = {_k}, confidence level about 95 %.",
         f"Reference instrument: {_ref_manufacturer} {_ref_name} (calibration certificate: {_ref_cert}).",
         (
-            f"Sensor under calibration: DIGITAL thermometer "
+            f"Sensor under calibration: {smt.get('item') or 'item under calibration'} "
             f"({smt.get('manufacturer', '')}, model {smt.get('model', '')})."
         ),
     ]

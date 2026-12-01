@@ -347,9 +347,14 @@ def header_footer(canvas, doc):
     for line in ORG["address_lines"]:
         canvas.drawString(left_x, y, line)
         y -= mmv(3.6)
-    canvas.drawString(left_x, y - mmv(1.0), f"{PDF_TEMPLATE_DATA['contact_labels']['phone']} {ORG['phone']}")
-    canvas.drawString(left_x, y - mmv(4.6), f"{PDF_TEMPLATE_DATA['contact_labels']['email']} {ORG['email']}")
-    canvas.drawString(left_x, y - mmv(8.2), ORG["website"])
+    # Solo i contatti che l'anagrafica del laboratorio ha: un'etichetta senza valore non si stampa.
+    contacts = [
+        f"{PDF_TEMPLATE_DATA['contact_labels']['phone']} {ORG['phone']}" if ORG.get("phone") else None,
+        f"{PDF_TEMPLATE_DATA['contact_labels']['email']} {ORG['email']}" if ORG.get("email") else None,
+        ORG.get("website") or None,
+    ]
+    for offset, line in zip((1.0, 4.6, 8.2), [c for c in contacts if c]):
+        canvas.drawString(left_x, y - mmv(offset), line)
 
     canvas.setFont("Helvetica-Bold", 9)
     canvas.drawRightString(right_x, height - mmv(9), ORG["accreditation_line"])
@@ -447,8 +452,8 @@ def build_story(styles):
     cert_ids = ", ".join(CERT["traceability_certificate_ids"])
     cert_labs = ", ".join(CERT["traceability_labs"])
     procedure_text = text_cfg["procedure_text_template"].format(
-        procedure_code="",
-        chain_ids=chain_ids,
+        procedure_code=CERT.get("procedure_code") or "—",
+        chain_ids=chain_ids or "—",
         cert_ids=cert_ids,
         cert_labs=cert_labs,
     )
@@ -495,9 +500,11 @@ def build_story(styles):
     story.append(Spacer(1, mmv(3)))
 
     statements = text_cfg["statements"]
-    bullet_html = "".join([f"<li>{s}</li>" for s in statements])
     story.append(p(f"<font size='8.6'><b>{text_cfg['statements_title']}</b></font>", styles["section"]))
-    story.append(p(f"<font size='8.1'><ul>{bullet_html}</ul></font>", styles["body"]))
+    # Un paragrafo per dichiarazione: il Paragraph di reportlab non conosce <ul>, e le frasi
+    # finivano incollate l'una all'altra senza spazio.
+    for statement in statements:
+        story.append(p(f"<font size='8.1'>• {statement}</font>", styles["body"]))
 
     story.append(PageBreak())
 
@@ -659,12 +666,14 @@ def build_story(styles):
     story.append(p(f"<font size='8.6'><b>{text_cfg['notes_title']}</b></font>", styles["section"]))
     for line in text_cfg["notes_lines"]:
         story.append(p(f"<font size='8.1'>{line}</font>", styles["body"]))
-    story.append(
-        p(
-            f"<font size='8.1'>{text_cfg['measurement_note_template'].format(measurement_current=CERT['measurement_current'], connection_terminals=CERT['connection_terminals'])}</font>",
-            styles["body"],
+    # La nota sulla corrente di misura vale per un termometro a resistenza: vuota, non si scrive.
+    if text_cfg.get("measurement_note_template"):
+        story.append(
+            p(
+                f"<font size='8.1'>{text_cfg['measurement_note_template'].format(measurement_current=CERT['measurement_current'], connection_terminals=CERT['connection_terminals'])}</font>",
+                styles["body"],
+            )
         )
-    )
 
     story.append(PageBreak())
 

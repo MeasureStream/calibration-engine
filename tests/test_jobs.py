@@ -368,6 +368,57 @@ def test_il_dcc_porta_cliente_laboratorio_tecnico_e_date_veri(tmp_path: Path):
         assert example not in xml, f"dato d'esempio del modello nel DCC: {example}"
 
 
+def test_metodo_condizioni_e_riferibilita_del_dcc_e_del_pdf_vengono_dalla_sessione(tmp_path: Path):
+    """ISO/IEC 17025 § 7.8.2.1 f e § 7.8.4.1 b-c (ecosistema § 2.2.1): nel DCC e nel PDF firmati
+    il metodo, le condizioni ambientali e la riferibilita' della sessione, nessun dato d'esempio
+    del modello della pipeline (forno con Fluke 1502A, INRIM, LAT-042, 23 °C, «DIGITAL thermometer»)."""
+    import xml.etree.ElementTree as ET
+
+    context = _context()
+    context["session"]["ambient"] = {"temperature": 22.4, "humidity": 41}
+    context["reference"].update({"name": "Fluke 9142", "manufacturer": "Fluke", "model": "9142"})
+    context["referenceCertificate"] = _reference_certificate()
+    procedure = {
+        "kind": "procedure",
+        "templateId": 401,
+        "name": "Taratura per confronto in pozzetto a secco",
+        "fitModel": "cubic",
+        "dsi": "\\degreeCelsius",
+        # Stabilita' e letture della 401 scarterebbero i gradini simulati di Mario: i loro testi
+        # li prova test_certificate_input.
+        "hysteresis": False,
+    }
+    metrology = FakeMetrology(context)
+    metrology.template_version = lambda kind, template_id, version: procedure if kind == "procedure" else None
+    result = execute(_job(JobKind.DOCUMENTS), metrology, _settings(tmp_path))
+    assert result.status == JobStatus.DONE, result.error
+
+    xml = metrology.contents["DCC_XML"].decode("utf-8")
+    pdf = _pdf_text(metrology.contents["CERTIFICATE_PDF"])
+    for example in ("DIGITAL thermometer", "PRO-CAL-MST-003", "1502A", "INRIM", "LAT-042", "0.1 mA", "+39 02", "calibration@measurestream.it", "measurestream 001", "MS-CAL-2026"):
+        assert example not in xml, f"dato d'esempio nel DCC: {example}"
+        assert example not in pdf, f"dato d'esempio nel PDF: {example}"
+    assert "Nominal resistance R25" not in xml, "R25 e B d'esempio di un NTC"
+
+    ns = {"dcc": "https://ptb.de/dcc", "si": "https://ptb.de/si"}
+    root = ET.fromstring(xml)
+    conditions = root.findall(".//dcc:influenceConditions/dcc:influenceCondition", ns)
+    assert [c.get("refType") for c in conditions] == ["basic_temperature", "basic_humidityRelative"]
+    assert "22.40" in [v.text for v in conditions[0].findall(".//si:value", ns)], "il valore letto all'apertura della sessione"
+    assert "21.50" not in xml and "24.50" not in xml, "niente intervallo d'esempio 21,5-24,5 °C"
+    assert "401 v1.0.0" in xml and "LAT-999-123 rev. 1" in xml
+    assert "traceable to the International System of Units" in xml
+    assert "22.4" in pdf and "401 v1.0.0" in pdf and "LAT-999-123" in pdf
+
+
+def test_senza_condizioni_ambientali_il_dcc_non_ne_inventa(tmp_path: Path):
+    metrology = FakeMetrology(_context())
+    result = execute(_job(JobKind.DOCUMENTS), metrology, _settings(tmp_path))
+    assert result.status == JobStatus.DONE, result.error
+    xml = metrology.contents["DCC_XML"].decode("utf-8")
+    assert "influenceConditions" not in xml, "senza ambient della sessione l'elemento non c'e'"
+
+
 def test_documents_niente_per_chi_va_riparato(tmp_path: Path):
     context = _context()
     context["items"][0]["latestFit"] = {"decision": "REPAIR"}
@@ -412,6 +463,8 @@ def test_il_dcc_cita_procedura_motore_e_campione(tmp_path: Path):
     block, covariance = _run5_function()
     context = _context()
     context["referenceCertificate"] = _reference_certificate()
+    # Le condizioni ambientali della sessione: senza, influenceConditions non c'e' (non si inventano).
+    context["session"]["ambient"] = {"temperature": 22.0, "humidity": 45}
     context["items"][0]["latestFit"] = {"decision": "ADJUST", "function": block, "covariance": covariance}
     metrology = FakeMetrology(context)
     metrology.template_version = lambda kind, template_id, version: {  # type: ignore[method-assign]

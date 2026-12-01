@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import xml.etree.ElementTree as ET
 
 
@@ -312,7 +312,7 @@ _PRIMARY_REF_TYPES: List[Dict[str, str]] = [
         "namespace": "https://measurestream.it/refTypes/gp_temperatureSensor",
         "link": "https://measurestream.it/refTypes/gp_temperatureSensor",
         "release": "1.0.0",
-        "procedure": "Comparison method with Pt100/Fluke 1502A reference in a controlled bath/oven.",
+        "procedure": "Comparison with a reference thermometer in a temperature source.",
     },
     {
         "refType": "gp_measuringResult1",
@@ -400,6 +400,46 @@ def _extract_center_tolerance(
     if len(numbers) == 1:
         return numbers[0], default_tol
     return default_center, default_tol
+
+
+def _environment_value(environment: Dict[str, Any], key: str) -> Optional[float]:
+    """Il valore numerico di una condizione ambientale: ``<key>_value`` del motore, o il numero del testo."""
+    value = environment.get(f"{key}_value")
+    if value is not None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+    numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", str(environment.get(key) or ""))
+    return float(numbers[0]) if numbers else None
+
+
+def _write_influence_conditions(meas_result: ET.Element, environment: Dict[str, Any]) -> None:
+    """``dcc:influenceConditions`` con temperatura e umidita' ambiente, quando si conoscono."""
+    known = []
+    temperature = _environment_value(environment, "temperature")
+    if temperature is not None:
+        known.append(("basic_temperature", "Ambient temperature", [(temperature + 273.15, "\\kelvin", 2), (temperature, "\\degreeCelsius", 2)]))
+    humidity = _environment_value(environment, "relative_humidity")
+    if humidity is not None:
+        known.append(("basic_humidityRelative", "Ambient relative humidity", [(humidity / 100.0, "\\one", 4), (humidity, "\\percent", 2)]))
+    if not known:
+        return
+    conditions = ET.SubElement(meas_result, "{https://ptb.de/dcc}influenceConditions")
+    when = str(environment.get("recorded_at") or "").strip()
+    for ref_type, label, reals in known:
+        condition = ET.SubElement(conditions, "{https://ptb.de/dcc}influenceCondition", {"refType": ref_type})
+        _lang_text(ET.SubElement(condition, "{https://ptb.de/dcc}name"), label, "en")
+        if when:
+            _lang_text(ET.SubElement(condition, "{https://ptb.de/dcc}description"), f"Recorded at the {when}.", "en")
+        data = ET.SubElement(condition, "{https://ptb.de/dcc}data")
+        quantity = ET.SubElement(data, "{https://ptb.de/dcc}quantity", {"refType": ref_type})
+        _lang_text(ET.SubElement(quantity, "{https://ptb.de/dcc}name"), label, "en")
+        hybrid = ET.SubElement(quantity, "{https://ptb.de/si}hybrid")
+        for value, unit, digits in reals:
+            real = ET.SubElement(hybrid, "{https://ptb.de/si}real")
+            _text(real, "{https://ptb.de/si}value", f"{value:.{digits}f}")
+            _text(real, "{https://ptb.de/si}unit", unit)
 
 
 def _reference_equipment(parent: ET.Element, ref_instr: Dict[str, Any]) -> ET.Element:
@@ -967,92 +1007,9 @@ def build_dcc_tree(data: Dict[str, Any]) -> ET.ElementTree:
         equipments = ET.SubElement(meas_result, "{https://ptb.de/dcc}measuringEquipments")
         _reference_equipment(equipments, ref_instr)
 
-    influence_conditions = ET.SubElement(
-        meas_result, "{https://ptb.de/dcc}influenceConditions"
-    )
-    temp_condition = ET.SubElement(
-        influence_conditions,
-        "{https://ptb.de/dcc}influenceCondition",
-        {"refType": "basic_temperature"},
-    )
-    temp_name = ET.SubElement(temp_condition, "{https://ptb.de/dcc}name")
-    _lang_text(temp_name, "Ambient temperature", "en")
-
-    temp_center, temp_tol = _extract_center_tolerance(
-        str(cert["environment"].get("temperature", "")), 23.0, 1.5
-    )
-    temp_data = ET.SubElement(temp_condition, "{https://ptb.de/dcc}data")
-    temp_min_q = ET.SubElement(
-        temp_data, "{https://ptb.de/dcc}quantity", {"refType": "basic_temperatureMin"}
-    )
-    temp_min_name = ET.SubElement(temp_min_q, "{https://ptb.de/dcc}name")
-    _lang_text(temp_min_name, "Minimum ambient temperature", "en")
-    temp_min_hybrid = ET.SubElement(temp_min_q, "{https://ptb.de/si}hybrid")
-    temp_min_k = ET.SubElement(temp_min_hybrid, "{https://ptb.de/si}real")
-    _text(
-        temp_min_k, "{https://ptb.de/si}value", f"{temp_center - temp_tol + 273.15:.2f}"
-    )
-    _text(temp_min_k, "{https://ptb.de/si}unit", "\\kelvin")
-    temp_min_c = ET.SubElement(temp_min_hybrid, "{https://ptb.de/si}real")
-    _text(temp_min_c, "{https://ptb.de/si}value", f"{temp_center - temp_tol:.2f}")
-    _text(temp_min_c, "{https://ptb.de/si}unit", "\\degreeCelsius")
-
-    temp_max_q = ET.SubElement(
-        temp_data, "{https://ptb.de/dcc}quantity", {"refType": "basic_temperatureMax"}
-    )
-    temp_max_name = ET.SubElement(temp_max_q, "{https://ptb.de/dcc}name")
-    _lang_text(temp_max_name, "Maximum ambient temperature", "en")
-    temp_max_hybrid = ET.SubElement(temp_max_q, "{https://ptb.de/si}hybrid")
-    temp_max_k = ET.SubElement(temp_max_hybrid, "{https://ptb.de/si}real")
-    _text(
-        temp_max_k, "{https://ptb.de/si}value", f"{temp_center + temp_tol + 273.15:.2f}"
-    )
-    _text(temp_max_k, "{https://ptb.de/si}unit", "\\kelvin")
-    temp_max_c = ET.SubElement(temp_max_hybrid, "{https://ptb.de/si}real")
-    _text(temp_max_c, "{https://ptb.de/si}value", f"{temp_center + temp_tol:.2f}")
-    _text(temp_max_c, "{https://ptb.de/si}unit", "\\degreeCelsius")
-
-    rh_condition = ET.SubElement(
-        influence_conditions,
-        "{https://ptb.de/dcc}influenceCondition",
-        {"refType": "basic_humidityRelative"},
-    )
-    rh_name = ET.SubElement(rh_condition, "{https://ptb.de/dcc}name")
-    _lang_text(rh_name, "Ambient relative humidity", "en")
-
-    rh_center, rh_tol = _extract_center_tolerance(
-        str(cert["environment"].get("relative_humidity", "")), 50.0, 10.0
-    )
-    rh_data = ET.SubElement(rh_condition, "{https://ptb.de/dcc}data")
-    rh_min_q = ET.SubElement(
-        rh_data,
-        "{https://ptb.de/dcc}quantity",
-        {"refType": "basic_humidityRelativeMin"},
-    )
-    rh_min_name = ET.SubElement(rh_min_q, "{https://ptb.de/dcc}name")
-    _lang_text(rh_min_name, "Minimum ambient relative humidity", "en")
-    rh_min_hybrid = ET.SubElement(rh_min_q, "{https://ptb.de/si}hybrid")
-    rh_min_one = ET.SubElement(rh_min_hybrid, "{https://ptb.de/si}real")
-    _text(rh_min_one, "{https://ptb.de/si}value", f"{(rh_center - rh_tol) / 100.0:.4f}")
-    _text(rh_min_one, "{https://ptb.de/si}unit", "\\one")
-    rh_min_percent = ET.SubElement(rh_min_hybrid, "{https://ptb.de/si}real")
-    _text(rh_min_percent, "{https://ptb.de/si}value", f"{rh_center - rh_tol:.2f}")
-    _text(rh_min_percent, "{https://ptb.de/si}unit", "\\percent")
-
-    rh_max_q = ET.SubElement(
-        rh_data,
-        "{https://ptb.de/dcc}quantity",
-        {"refType": "basic_humidityRelativeMax"},
-    )
-    rh_max_name = ET.SubElement(rh_max_q, "{https://ptb.de/dcc}name")
-    _lang_text(rh_max_name, "Maximum ambient relative humidity", "en")
-    rh_max_hybrid = ET.SubElement(rh_max_q, "{https://ptb.de/si}hybrid")
-    rh_max_one = ET.SubElement(rh_max_hybrid, "{https://ptb.de/si}real")
-    _text(rh_max_one, "{https://ptb.de/si}value", f"{(rh_center + rh_tol) / 100.0:.4f}")
-    _text(rh_max_one, "{https://ptb.de/si}unit", "\\one")
-    rh_max_percent = ET.SubElement(rh_max_hybrid, "{https://ptb.de/si}real")
-    _text(rh_max_percent, "{https://ptb.de/si}value", f"{rh_center + rh_tol:.2f}")
-    _text(rh_max_percent, "{https://ptb.de/si}unit", "\\percent")
+    # Le condizioni ambientali (ISO/IEC 17025 § 7.8.4.1 b) solo se la sessione le ha dichiarate:
+    # il valore letto all'apertura, senza tolleranze d'esempio. Senza, l'elemento non c'e'.
+    _write_influence_conditions(meas_result, cert.get("environment") or {})
 
     results = ET.SubElement(meas_result, "{https://ptb.de/dcc}results")
     result = ET.SubElement(
